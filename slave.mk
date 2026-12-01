@@ -1076,8 +1076,15 @@ $(addprefix $(DEBS_PATH)/, $(SONIC_EXTRA_DEBS)) : $(DEBS_PATH)/% : .platform $$(
 	$(HEADER)
 	# All noise takes place in main deb recipe, so we are just telling that
 	# we depend on it
-	# Put newer timestamp
-	[ -f $@ ] && touch $@
+	# The FIPS extras were already produced with the main DEB. A first
+	# visit on a warm run must not make them newer than an existing image.
+	# Preserve normal touch/fragment semantics for SBOM and other producers.
+	test -f "$@"
+	if [ "$(ENABLE_SBOM)" != y ] && [ -n "$(SYMCRYPT_OPENSSL)" ] && [ "$($*_MAIN_DEB)" = "$(SYMCRYPT_OPENSSL)" ]; then
+		touch -r "$(DEBS_PATH)/$($*_MAIN_DEB)" "$@"
+	else
+		touch "$@"
+	fi
 	# Emit SBOM fragment (references parent's bom-ref).
 	$(call sbom_emit_fragment,$(DEBS_PATH)/$*,EXTRA_DEB,$($*_SRC_PATH),,$($*_DEPENDS),$($*_RDEPENDS),$($*_MAIN_DEB))
 	$(FOOTER)
