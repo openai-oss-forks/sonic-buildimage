@@ -24,10 +24,12 @@ tar(
     name = "service_files",
     srcs = [
         "supervisord.conf",
+        "//dockers/docker-gnmi-watchdog/watchdog:src/cmd_list.json",
         ":tagged_rsyslog",
     ],
     mtree = [
         "etc/supervisor/conf.d/supervisord.conf uid=0 gid=0 mode=0644 time=0 type=file content=$(location supervisord.conf)",
+        "cmd_list.json uid=0 gid=0 mode=0644 time=0 type=file content=$(location //dockers/docker-gnmi-watchdog/watchdog:src/cmd_list.json)",
         "etc/rsyslog.conf uid=0 gid=0 mode=0644 time=0 type=file content=$(location :tagged_rsyslog)",
     ],
 )
@@ -44,7 +46,7 @@ manifest_labels(
 
 oci_image(
     name = "docker-gnmi-watchdog",
-    base = "//dockers/docker-config-engine-trixie:docker-config-engine-trixie",
+    base = "//dockers/docker-sonic-gnmi:docker-sonic-gnmi",
     entrypoint = ["/usr/local/bin/supervisord"],
     env = "//tools/bazel/image/vs/metadata:docker-gnmi-watchdog.environment",
     labels = ":labels",
