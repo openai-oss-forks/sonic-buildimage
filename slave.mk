@@ -597,7 +597,18 @@ $(call vs_trixie_cache_marker,end)
 
 # Track Bazel kernel inputs for downstream Make consumers.
 ifeq ($(BUILD_WITH_BAZEL_WHEN_AVAILABLE),y)
-$(foreach pkg,$(SONIC_RFS_TARGETS) $(IXGBE_DRIVER) $(GENL_PACKET_MODULE), \
+# The full manifest and provenance include audit-only information (source
+# history, toolchain, workspace resolution). The publisher checks them on
+# every run, then projects the verified payload and config onto a stable key.
+SONIC_BAZEL_KERNEL_AUDIT := $(addprefix $(DEBS_PATH)/,kernel-packages.json kernel-provenance.json)
+SONIC_BAZEL_KERNEL_RFS_KEY := $(DEBS_PATH)/kernel-rootfs-inputs.json
+SONIC_BAZEL_KERNEL_RFS_INPUTS := $(filter-out $(SONIC_BAZEL_KERNEL_AUDIT),$(SONIC_BAZEL_KERNEL_INPUTS)) $(SONIC_BAZEL_KERNEL_RFS_KEY)
+$(SONIC_BAZEL_KERNEL_RFS_KEY): bazel-kernel-ensure $(SONIC_BAZEL_KERNEL_INPUTS)
+	@python3 -B tools/bazel/kernel/packages.py rootfs-key --debs-directory "$(DEBS_PATH)"
+	@test -s "$@"
+$(foreach pkg,$(SONIC_RFS_TARGETS), \
+        $(eval $(pkg)_DEP_FILES += $(SONIC_BAZEL_KERNEL_RFS_INPUTS)))
+$(foreach pkg,$(IXGBE_DRIVER) $(GENL_PACKET_MODULE), \
         $(eval $(pkg)_DEP_FILES += $(SONIC_BAZEL_KERNEL_INPUTS) tools/bazel/kernel/packages.py MODULE.bazel))
 endif
 
@@ -1669,6 +1680,7 @@ $(DOCKER_LOAD_TARGETS) :$(TARGET_PATH)/%.gz-load : .platform docker-start $$(TAR
 # Revalidate retained source packages without making unchanged images stale.
 ifeq ($(BUILD_WITH_BAZEL_WHEN_AVAILABLE),y)
 $(addprefix $(TARGET_PATH)/,$(SONIC_RFS_TARGETS) $(SONIC_INSTALLERS)): | bazel-kernel-ensure
+$(addprefix $(TARGET_PATH)/,$(SONIC_RFS_TARGETS)): | $(SONIC_BAZEL_KERNEL_AUDIT)
 endif
 
 # A retained Make target may belong to an earlier checkout. Re-evaluate the
@@ -1692,7 +1704,7 @@ $(addprefix $(TARGET_PATH)/, $(SONIC_RFS_TARGETS)) : $(TARGET_PATH)/% : \
         scripts/installer_rootfs_handoff.py \
         $(SONIC_DEBIAN_EXTENSION_DEPENDS) \
         $(addprefix $(IMAGE_DISTRO_DEBS_PATH)/,$(INITRAMFS_TOOLS) $(LINUX_KERNEL) $(if $(filter y,$(INSTALL_DEBUG_TOOLS)),$(LINUX_KERNEL_DBG))) \
-        $(SONIC_BAZEL_KERNEL_INPUTS) \
+        $(SONIC_BAZEL_KERNEL_RFS_INPUTS) \
         $$(addprefix $(TARGET_PATH)/,$$($$*_DEPENDENT_RFS)) \
         $(call dpkg_depend,$(TARGET_PATH)/%.dep)
 	$(HEADER)
