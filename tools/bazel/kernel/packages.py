@@ -21,6 +21,7 @@ from tools.bazel.kernel import prepare, remote_bundle, root_request
 TARGET = '@sonic_linux_kernel//:kernel_packages'
 MANIFEST = 'kernel-packages.json'
 PROVENANCE = 'kernel-provenance.json'
+ROOTFS_KEY = 'kernel-rootfs-inputs.json'
 
 
 def sha256(path):
@@ -138,6 +139,40 @@ def publish(paths, directory, workspace, architecture, kernel_config, *, resolut
     return verify(directory, workspace, architecture, manifest["kernel_config"])
 
 
+def write_rootfs_key(directory):
+    """Project a verified publication onto the kernel inputs consumed by Make.
+
+    Called only after local build, remote restore or handoff verification, while
+    the kernel publication lock is held. Do not rehash multi-GB DEBs here.
+    """
+    document = (directory / MANIFEST).read_bytes()
+    audit = json.loads((directory / PROVENANCE).read_text())
+    if audit['manifest_sha256'] != hashlib.sha256(document).hexdigest():
+        raise ValueError('Kernel manifest differs from publication record')
+    manifest = json.loads(document)
+    # Exclude source/toolchain history and the workspace lock. The complete
+    # manifest and provenance stay intact for validation and audit.
+    key = {field: manifest[field] for field in (
+        'architecture', 'kernel_abi', 'kernel_version', 'package_version',
+        'platform', 'signing', 'kernel_config')}
+    key['schema'] = 1
+    key['packages'] = sorted(
+        ({field: item[field] for field in ('kind', 'name', 'sha256', 'size')}
+         for item in manifest['packages']), key=lambda item: item['kind'])
+    encoded = json.dumps(key, sort_keys=True, indent=2) + '\n'
+    path = directory / ROOTFS_KEY
+    if path.is_file() and path.read_text() == encoded:
+        return
+    # Atomic publication, preserving the timestamp on identical keys.
+    with tempfile.NamedTemporaryFile(mode='w', dir=directory, delete=False) as stream:
+        tmp = Path(stream.name)
+        stream.write(encoded)
+    try:
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def verify_make_contract(directory, result, expected, packages):
     if any(result['manifest'].get(field) != value for field, value in expected.items()):
         raise ValueError('Kernel manifest differs from the requested Make configuration')
@@ -235,7 +270,7 @@ def build_packages(workspace, directory, architecture, config, bazel, options, e
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['build', 'verify', 'bazel-config'])
+    parser.add_argument('command', choices=['build', 'verify', 'bazel-config', 'rootfs-key'])
     parser.add_argument('--workspace', type=Path, default=Path.cwd())
     parser.add_argument('--debs-directory', type=Path, default=Path('target/debs/trixie'))
     parser.add_argument('--architecture', choices=['amd64', 'arm64'])
@@ -250,6 +285,14 @@ def main():
     config = prepare.parse_kernel_config(args.kernel_config)
     host_architecture = {'x86_64': 'amd64', 'aarch64': 'arm64'}[os.uname().machine]
     args.architecture = args.architecture or config.get('CONFIGURED_ARCH') or host_architecture
+    if args.command == 'rootfs-key':
+        # Make has just validated the publication via bazel-kernel-ensure.
+        # Hold its lock while consuming the two metadata files, regardless
+        # of whether they came from a build, a remote restore or a handoff.
+        with (directory / '.bazel-kernel.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            write_rootfs_key(directory)
+        return
     if args.command == 'verify' and args.vs_handoff_sha256 is None:
         verify(directory, workspace, args.architecture, config)
         print('Kernel DEBs and root module provenance verified.')

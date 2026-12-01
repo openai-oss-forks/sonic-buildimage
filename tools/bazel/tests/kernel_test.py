@@ -801,6 +801,111 @@ class KernelBundleTest(unittest.TestCase):
         self.assertEqual((self.root / "verified.txt").read_text().splitlines(), ["checked", "checked"])
         self.assertEqual(output.read_text(), "built\n")
 
+    def test_rootfs_ignores_lock_only_publication_but_tracks_kernel_payload(self):
+        from tools.bazel.kernel import packages
+
+        (self.root / "MODULE.bazel").write_text(
+            'bazel_dep(name="sonic-linux-kernel", version="0.0.1-' + self.gitlink + '")\n')
+        published = self.root / "published"
+        published.mkdir()
+        paths = [self.bundle / name for name in (*self.packages, packages.MANIFEST)]
+
+        def publish(lock):
+            return packages.publish(paths, published, self.root, self.architecture, {},
+                                    resolution={"lock_sha256": lock * 64})
+
+        # Use the production Make edges and publication logic. Stand in for
+        # Bazel by verifying the pre-published bundle on every invocation.
+        slave = (ROOT / "slave.mk").read_text()
+
+        def section(start, end):
+            first = slave.index(start)
+            return slave[first:slave.index(end, first)]
+
+        tracking = section("# Track Bazel kernel inputs for downstream Make consumers.", "\nendif")
+        recheck = section("# Revalidate retained source packages", "\nendif")
+        prerequisites = section("$(addprefix $(TARGET_PATH)/, $(SONIC_RFS_TARGETS)) : $(TARGET_PATH)/% :",
+                                "\n\t$(HEADER)")
+        for name in (".platform", "build_debian.sh", "scripts/installer_rootfs_handoff.py"):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+        makefile = self.root / "image.mk"
+        runtime = next(name for name, item in self.packages.items() if item["kind"] == "runtime")
+        makefile.write_text(
+            "export PYTHONPATH := " + str(ROOT) + "\n"
+            ".SECONDEXPANSION:\nTARGET_PATH := target\nDEBS_PATH := published\nIMAGE_DISTRO_DEBS_PATH := published\n"
+            "BUILD_WITH_BAZEL_WHEN_AVAILABLE := y\nSONIC_RFS_TARGETS := rootfs\nSONIC_INSTALLERS := installer\n"
+            "LINUX_KERNEL := " + runtime + "\n"
+            "SONIC_BAZEL_KERNEL_INPUTS := $(addprefix published/," +
+            " ".join((*self.packages, packages.MANIFEST, packages.PROVENANCE)) + ")\n" +
+            tracking + "\nendif\n" + recheck + "\nendif\n"
+            ".PHONY: bazel-kernel-ensure\nbazel-kernel-ensure:\n"
+            "\t@echo check >> checks\n"
+            "\t@PYTHONPATH=" + str(ROOT) + " python3 -B -c 'from tools.bazel.kernel import packages; "
+            'packages.verify("published", ".")' + "'\n"
+            "$(SONIC_BAZEL_KERNEL_INPUTS): bazel-kernel-ensure\n\t@test -s $@\n" +
+            prerequisites + "\n\t@echo built >> $@\n"
+            "target/installer: target/rootfs\n\t@echo assembled >> $@\n")
+        command = ["make", "--no-print-directory", "-f", str(makefile), "target/installer"]
+
+        def build(expected):
+            subprocess.run(command, cwd=self.root, check=True)
+            self.assertEqual((self.root / "target/rootfs").read_text(), "built\n" * expected)
+            self.assertEqual((self.root / "target/installer").read_text(), "assembled\n" * expected)
+
+        publish("a")
+        build(1)
+        before = {p.name: p.stat().st_mtime_ns for p in published.iterdir()}
+        record = publish("b")["provenance"]
+        self.assertEqual(record["resolution"]["lock_sha256"], "b" * 64)
+        self.assertEqual({p.name for p in published.iterdir() if p.stat().st_mtime_ns != before[p.name]},
+                         {packages.PROVENANCE})
+        build(1)
+        self.assertEqual((self.root / "checks").read_text(), "check\n" * 2)
+
+        # Audit-only data inside the full manifest is not a rootfs input,
+        # even when -- for example -- source metadata or package order changes.
+        before_key = (published / packages.ROOTFS_KEY).stat().st_mtime_ns
+        self.manifest["source_date_epoch"] += 1
+        self.write_manifest()
+        manifest = json.loads((self.bundle / packages.MANIFEST).read_text())
+        manifest["packages"].reverse()
+        (self.bundle / packages.MANIFEST).write_text(json.dumps(manifest, sort_keys=True))
+        publish("b")
+        build(1)
+        self.assertEqual((published / packages.ROOTFS_KEY).stat().st_mtime_ns, before_key)
+
+        self.payloads["runtime"]["boot/vmlinuz-" + self.config["kernel_abi"]] = b"replacement kernel"
+        self.write_deb(runtime, self.packages[runtime])
+        self.write_manifest()
+        publish("b")
+        build(2)
+
+        self.manifest["kernel_config"]["KERNEL_FEATURESET"] = "other"
+        self.write_manifest()
+        publish("b")
+        build(3)
+
+        # Losing the derived key must not permit use of a stale rootfs.
+        (published / packages.ROOTFS_KEY).unlink()
+        build(4)
+        build(4)
+        # Corruption is not a cache hit: do not proceed to either image recipe.
+        runtime_path = published / runtime
+        old = runtime_path.read_bytes()
+        runtime_path.write_bytes(b"corrupt")
+        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("digest differs", result.stderr)
+        self.assertEqual((self.root / "target/installer").read_text(), "assembled\n" * 4)
+        runtime_path.write_bytes(old)
+
+        (published / packages.PROVENANCE).unlink()
+        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(packages.PROVENANCE, result.stderr)
+
     def test_bazel_kernel_dependencies_are_scoped_to_selected_consumers(self):
         slave = (ROOT / "slave.mk").read_text()
         start = slave.index("# Track Bazel kernel inputs for downstream Make consumers.")
@@ -826,7 +931,11 @@ class KernelBundleTest(unittest.TestCase):
             expected = {"original-input", "tools/bazel/kernel/packages.py", "MODULE.bazel"} | {
                 directory + "/" + name for name in (*self.packages, kernel.MANIFEST, kernel.PROVENANCE)}
             for name in consumers:
-                self.assertEqual(set(selected[name]), expected)
+                inputs = expected
+                if name == "rootfs.squashfs":
+                    inputs = {"original-input", directory + "/kernel-rootfs-inputs.json"} | {
+                        directory + "/" + package for package in self.packages}
+                self.assertEqual(set(selected[name]), inputs)
             self.assertEqual(selected["unrelated.deb"], ["unrelated-input"])
 
     def test_make_selects_bazel_for_every_configuration_when_enabled(self):
