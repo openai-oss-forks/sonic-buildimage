@@ -27,6 +27,13 @@ py_binary(
     ],
 )
 
+_MODEL_TEMPLATES = glob(["yang-templates/*.yang.j2"])
+
+# Hybrid Make renders the four template outputs into the input tree. Only
+# static models are source files; rendered variants retain their own actions.
+_MAKE_RENDERED = ["yang-models/" + p.split("/")[-1][:-3] for p in _MODEL_TEMPLATES]
+_STATIC_MODELS = glob(["yang-models/*.yang"], exclude = _MAKE_RENDERED)
+
 prepared_yang_models(
     name = "model_distribution",
     readme = "README.rst",
@@ -34,7 +41,7 @@ prepared_yang_models(
     sources = glob([
         "yang-models/*.yang",
         "yang-templates/*.yang.j2",
-    ]),
+    ], exclude = _MAKE_RENDERED),
 )
 
 filegroup(
@@ -96,15 +103,13 @@ py_binary(
     deps = ["@sonic_yang_models_pip//jinja2"],
 )
 
-_MODEL_TEMPLATES = glob(["yang-templates/*.yang.j2"])
-
 validate_manifest(
     name = "validate_native_manifest",
     setup = "setup.py",
     sources = glob([
         "yang-models/*.yang",
         "yang-templates/*.yang.j2",
-    ]),
+    ], exclude = _MAKE_RENDERED),
 )
 
 [render_model(
@@ -118,7 +123,7 @@ validate_manifest(
 [filegroup(
     name = "cvl_" + p.split("/")[-1],
     srcs = [p],
-) for p in glob(["yang-models/*.yang"])]
+) for p in _STATIC_MODELS]
 
 site_packages(
     name = "sonic-yang-models.runtime",
@@ -148,12 +153,12 @@ site_packages(
         "pytest",
         "ijson>=3.2.3",
     ]},
-    files = {p: p for p in glob(["tests/*.py"])} | {p: "sonic_yang_models-1.0.data/data/yang-models/" + p.split("/")[-1] for p in glob(["yang-models/*.yang"])} |
+    files = {p: p for p in glob(["tests/*.py"])} | {p: "sonic_yang_models-1.0.data/data/yang-models/" + p.split("/")[-1] for p in _STATIC_MODELS} |
             {":" + "rendered/" + kind + "/" + p.split("/")[-1][:-3]: "sonic_yang_models-1.0.data/data/" + dest + "/" + p.split("/")[-1][:-3] for p in _MODEL_TEMPLATES for kind, dest in [
                 ("py", "yang-models"),
                 ("cvl", "cvlyang-models"),
             ]} |
-            {":cvl_" + p.split("/")[-1]: "sonic_yang_models-1.0.data/data/cvlyang-models/" + p.split("/")[-1] for p in glob(["yang-models/*.yang"])},
+            {":cvl_" + p.split("/")[-1]: "sonic_yang_models-1.0.data/data/cvlyang-models/" + p.split("/")[-1] for p in _STATIC_MODELS},
     headers = "/usr/local/include",
     interpreter = "/usr/bin/python3",
     keywords = "sonic-yang-models",
@@ -188,7 +193,7 @@ filegroup(
         "yang-models/*.yang",
         "yang-templates/*.yang.j2",
         "tests/*.py",
-    ]) + glob([
+    ], exclude = _MAKE_RENDERED) + glob([
         "LICENSE*",
         "LICENCE*",
         "COPYING*",
