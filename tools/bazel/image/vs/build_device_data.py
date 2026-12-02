@@ -20,8 +20,8 @@ PLATFORM = "//:linux_amd64"
 
 
 def build(destination):
-    cache = os.environ.get("BAZEL_CONTAINER_CACHE_DIR") or os.environ.get("BAZEL_SWSS_CACHE_DIR")
-    arguments = os.environ.get("BAZEL_CONTAINER_ARGS") or os.environ.get("BAZEL_SWSS_ARGS", "")
+    cache = os.environ.get("BAZEL_CONTAINER_CACHE_DIR", os.environ.get("BAZEL_SWSS_CACHE_DIR"))
+    arguments = os.environ.get("BAZEL_CONTAINER_ARGS", os.environ.get("BAZEL_SWSS_ARGS", ""))
     options = build_helpers.cache_options(cache) + shlex.split(arguments) + build_helpers.remote_cache_options()
     bazel = os.environ.get("BAZEL", "bazel")
     if os.sep in bazel:
