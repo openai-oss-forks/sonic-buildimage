@@ -562,10 +562,7 @@ class TestCfgGenCaseInsensitive(TestCase):
         self.assertEqual(everflow_dscp_entry['type'], 'MIRROR_DSCP')
         self.assertEqual(everflow_dscp_entry['stage'], 'ingress')
         expected_ports = ['PortChannel01', 'Ethernet12', 'Ethernet8', 'Ethernet0']
-        self.assertEqual(
-            everflow_dscp_entry['ports'].sort(),
-            expected_ports.sort()
-        )
+        self.assertCountEqual(everflow_dscp_entry['ports'], expected_ports)
 
     def test_minigraph_acl_attach_to_ports(self):
         """
