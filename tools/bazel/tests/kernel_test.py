@@ -149,6 +149,8 @@ class KernelBundleTest(unittest.TestCase):
             shutil.rmtree(package_root)
         control = package_root / "DEBIAN/control"
         control.parent.mkdir(parents=True)
+        # dpkg-deb rejects a 0700 control directory under a restrictive umask.
+        control.parent.chmod(0o755)
         control.write_text("".join(key.title() + ": " + metadata[key] + "\n"
                                    for key in ("package", "version", "architecture"))
                            + "Maintainer: Fixture <fixture@example.test>\nDescription: Test kernel package\n")
@@ -1454,7 +1456,8 @@ class KernelWorkflowTest(unittest.TestCase):
                 retained.mkdir()
                 (retained / "receipt").write_text("keep")
                 if scenario in ("existing", "wrong-owner"):
-                    scratch.mkdir(mode=0o700 if scenario == "existing" else 0o755)
+                    scratch.mkdir()
+                    scratch.chmod(0o700 if scenario == "existing" else 0o755)
                     (scratch / "receipt").write_text("keep")
                 elif scenario in ("symlink", "dangling-symlink"):
                     scratch.symlink_to(retained if scenario == "symlink" else root / "missing")
