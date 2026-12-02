@@ -303,7 +303,7 @@ def build(images, platform, output, inventory, labels, evidence_dir=None, gzip_l
     if type(gzip_level) is not int or not 1 <= gzip_level <= 9:
         raise ValueError("gzip level must be between 1 and 9")
     started = time.monotonic()
-    options = (cache_options(os.environ.get("BAZEL_CONTAINER_CACHE_DIR") or os.environ.get("BAZEL_SWSS_CACHE_DIR"))
+    options = (cache_options(os.environ.get("BAZEL_CONTAINER_CACHE_DIR", os.environ.get("BAZEL_SWSS_CACHE_DIR")))
                + shlex.split(os.environ.get("BAZEL_CONTAINER_ARGS", ""))
                + remote_cache_options())
     evidence = {} if evidence_dir else None
