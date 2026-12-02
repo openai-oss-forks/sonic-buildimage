@@ -8,7 +8,7 @@ import minigraph
 
 from lxml import etree as ET
 from lxml.etree import QName
-from unittest import TestCase
+from unittest import TestCase, mock
 
 TOR_ROUTER = 'ToRRouter'
 BACKEND_TOR_ROUTER = 'BackEndToRRouter'
@@ -615,7 +615,15 @@ class TestCfgGenCaseInsensitive(TestCase):
         }
         # TC1: Minigraph contains acl table type BmcData
         sample_mx_graph = os.path.join(self.test_dir,'simple-sample-graph-mx.xml')
-        result = minigraph.parse_xml(sample_mx_graph, port_config_file=self.port_config)
+        # The MX graph attaches both ACLs to Ethernet0 and Ethernet1. The
+        # shared T0 fixture skips Ethernet1; don't inherit it from another test.
+        with open(self.port_config) as source, tempfile.NamedTemporaryFile(mode='w', suffix='.ini') as ports:
+            ports.write(source.read().rstrip() + '\nEthernet1 129 fortyGigE0/1\n')
+            ports.flush()
+            with mock.patch.dict(minigraph.port_names_map, clear=True), \
+                    mock.patch.dict(minigraph.port_alias_map, clear=True), \
+                    mock.patch.dict(minigraph.port_alias_asic_map, clear=True):
+                result = minigraph.parse_xml(sample_mx_graph, port_config_file=ports.name)
         self.assertIn('ACL_TABLE_TYPE', result)
         self.assertIn('BMCDATA', result['ACL_TABLE_TYPE'])
         self.assertIn('BMCDATAV6', result['ACL_TABLE_TYPE'])
