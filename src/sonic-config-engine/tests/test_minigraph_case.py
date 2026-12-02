@@ -684,6 +684,29 @@ class TestCfgGenCaseInsensitive(TestCase):
         result = minigraph.parse_xml(self.sample_graph, port_config_file=self.port_config)
         self.assertNotIn('FLEX_COUNTER_TABLE', result)
 
+    def test_parse_xml_port_maps_are_per_input(self):
+        """Parsing a different switch must not change the same input's ACLs."""
+        mx = os.path.join(self.test_dir, 'simple-sample-graph-mx.xml')
+        other = os.path.join(self.test_dir, 'simple-sample-graph-case-acl-test.xml')
+        ports = os.path.join(self.test_dir, 't0-sample-port-config-duplicated-name-alias.ini')
+        maps = (minigraph.port_names_map, minigraph.port_alias_map, minigraph.port_alias_asic_map)
+        with mock.patch.dict(maps[0], clear=True), mock.patch.dict(maps[1], clear=True), \
+                mock.patch.dict(maps[2], clear=True):
+            # T0 lacks Ethernet1. Compare to a fresh parse without prescribing
+            # how the parser should classify bindings to missing interfaces.
+            first = minigraph.parse_xml(mx, port_config_file=self.port_config)
+            keys = [set(mapping) for mapping in maps]
+            self.assertNotIn('Ethernet1', maps[0])
+
+            minigraph.parse_xml(other, port_config_file=ports)
+            self.assertIn('Ethernet1', maps[0])
+            maps[2]['prior-asic-alias'] = 'Ethernet1'
+
+            again = minigraph.parse_xml(mx, port_config_file=self.port_config)
+            for name in ('BMC_ACL_NORTHBOUND', 'BMC_ACL_NORTHBOUND_V6'):
+                self.assertDictEqual(first['ACL_TABLE'][name], again['ACL_TABLE'][name])
+            self.assertEqual(keys, [set(mapping) for mapping in maps])
+
     def test_multi_peer_switch_no_crash(self):
         """Regression test: multiple peer switches should not crash (Python 3 dict.keys()[0] fix)."""
         # Simulate link_metadata with two different PeerSwitch values
