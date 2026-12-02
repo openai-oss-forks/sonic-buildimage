@@ -2077,6 +2077,11 @@ def parse_xml(filename, platform=None, port_config_file=None, asic_name=None, hw
         chassis_hwsku = parse_chassis_hwsku(root, chassis_hostname)
         voq_intf_attributes = get_voq_intf_attributes(ports)
 
+    # Each input describes one port layout. Keep the dictionaries used by
+    # parser helpers, but discard keys that only existed in the previous input.
+    port_names_map.clear()
+    port_alias_map.clear()
+    port_alias_asic_map.clear()
     port_names_map.update(ports)
     port_alias_map.update(alias_map)
     port_alias_asic_map.update(alias_asic_map)
