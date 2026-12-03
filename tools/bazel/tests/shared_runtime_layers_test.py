@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.bazel.oci import shared_runtime_layers as layers
 
@@ -80,6 +81,41 @@ with gzip.GzipFile(filename="", fileobj=sys.stdout.buffer, mode="wb", mtime=0) a
                 else:
                     tree[name] = ("file", path.read_bytes())
             return tree
+
+    def test_second_delta_skips_shared_bytes_but_keeps_later_files(self):
+        # The inventory must read the common file. The second pass only needs
+        # its header and the file that follows. Observe the middle of the file
+        # instead of depending on a particular tarfile buffer size.
+        shared = self.member("common", b"x" * (1024 * 1024))
+        first = self.archive("first", [shared, self.member("left")])
+        second = self.archive("second", [shared, self.member("right")])
+        reads = []
+
+        class Reader(io.BytesIO):
+            def read(self, n=-1):
+                start = self.tell()
+                data = super().read(n)
+                if start <= 512 * 1024 < self.tell():
+                    reads[-1] = True
+                return data
+
+        original = tarfile.open
+
+        def observe(name=None, *args, **kwargs):
+            if name == second:
+                reads.append(False)
+                kwargs["fileobj"] = Reader(second.read_bytes())
+            return original(name, *args, **kwargs)
+
+        with patch.object(tarfile, "open", observe):
+            outputs, receipt = self.run_split(first, second)
+        self.assertEqual(reads, [True, False])
+        self.assertEqual(receipt["common_files"], 1)
+        self.assertEqual(set(layers.inventory(outputs[2])[0]), {"right"})
+        expected = [p.read_bytes() for p in outputs]
+        compressed = self.archive("second.gz", [shared, self.member("right")], compressed=True)
+        outputs, _ = self.run_split(first, compressed)
+        self.assertEqual([p.read_bytes() for p in outputs], expected)
 
     def test_shared_content_and_per_image_differences_preserve_exact_file_metadata(self):
         common = self.member("usr/lib/shared.so", b"shared" * 1000,

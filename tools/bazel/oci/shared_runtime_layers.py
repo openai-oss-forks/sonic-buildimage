@@ -15,9 +15,11 @@ def is_gzip(path):
         return stream.read(2) == b"\x1f\x8b"
 
 
-def open_layer(path):
+def open_layer(path, *, skip_payloads=False):
     # Only accept encodings that the lossless fallback can emit as a gzip TAR.
-    mode = "r|gz" if is_gzip(path) else "r|"
+    # When writing the second delta, common file contents are already
+    # verified. A plain TAR can seek over them rather than reading them again.
+    mode = "r|gz" if is_gzip(path) else ("r:" if skip_payloads else "r|")
     try:
         return tarfile.open(path, mode)
     except tarfile.TarError as exc:
@@ -178,7 +180,7 @@ def split(first, second, common_out, first_out, second_out, receipt, pigz, base_
                             target.addfile(member, source)
                     else:
                         target.addfile(member)
-        with compressed_tar(second_out, pigz) as delta, open_layer(second) as archive:
+        with compressed_tar(second_out, pigz) as delta, open_layer(second, skip_payloads=True) as archive:
             for member in archive:
                 if path_name(member.name) in common:
                     continue
