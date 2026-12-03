@@ -15,5 +15,5 @@ class TestPortUtil:
         db.get_all = mock.MagicMock()
         db.get_all.return_value = {}
 
-        from swsssdk.port_util import get_vlan_interface_oid_map
+        from sonic_py_common.port_util import get_vlan_interface_oid_map
         assert not get_vlan_interface_oid_map(db, True)
