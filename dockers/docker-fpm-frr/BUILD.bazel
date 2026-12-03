@@ -50,7 +50,8 @@ exports_files(_SCRIPTS + _TEMPLATES + [
 filegroup(
     name = "config_engine_test_data",
     testonly = True,
-    srcs = _TEMPLATES,
+    # test_frr.py checks the readiness script as well as the templates.
+    srcs = _TEMPLATES + ["zsocket.sh"],
     visibility = ["//dockers:__pkg__"],
 )
 
