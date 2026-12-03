@@ -5,7 +5,7 @@ filegroup(
         "interfaces/*.j2",
         "resolv-config/*.j2",
         "rsyslog/*.j2",
-    ]),
+    ]) + ["rsyslog/rsyslog-config.sh"],
     visibility = ["//tools/bazel/tests:__pkg__"],
 )
 
