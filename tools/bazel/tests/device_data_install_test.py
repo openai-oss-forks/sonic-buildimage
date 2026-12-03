@@ -14,6 +14,61 @@ NAME = "sonic-device-data"
 PLATFORM = "usr/share/sonic/device/x86_64-kvm_x86_64-r0/platform_asic"
 
 
+class InstallerPlatformListTest(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(TemporaryDirectory()))
+        self.checkout = self.work / "device/virtual"
+        self.checkout.mkdir(parents=True)
+        self.root = self.work / "staged root"
+        self.staged = self.root / "usr/share/sonic/device"
+        self.single = "x86_64-kvm_x86_64-r0"
+        source = (ROOT / "build_image.sh").read_text()
+        start = source.index("generate_device_list()\n")
+        self.script = source[start:source.index("\n}", start) + 2] + "\ngenerate_device_list platforms_asic"
+
+    def marker(self, base, name, contents):
+        path = base / name / "platform_asic"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+        return path
+
+    def generate(self, machine="vs", success=True):
+        result = subprocess.run(["bash", "-ec", self.script], cwd=self.work, capture_output=True,
+                                env=dict(PATH=os.defpath, TARGET_MACHINE=machine, FILESYSTEM_ROOT=str(self.root)),
+                                timeout=10)
+        self.assertEqual(result.returncode == 0, success, result.stderr)
+        output = self.work / "platforms_asic"
+        return output.read_text().splitlines() if output.exists() else []
+
+    def test_vs_uses_only_installed_markers(self):
+        multi = "x86_64-kvm_x86_64_4_asic-r0"
+        self.marker(self.checkout, "stale", "vs\n")
+        self.marker(self.staged, self.single, "vs\n")
+        self.marker(self.staged, multi, "other\nvs\nvs")
+        self.marker(self.staged, "other", "alpinevs\n")
+        self.assertEqual(self.generate(), sorted([self.single, multi]))
+        self.assertFalse((self.checkout / self.single / "platform_asic").exists())
+        marker = self.marker(self.checkout, self.single, "vpp\n")
+        self.assertEqual(self.generate(), sorted([self.single, multi]))
+        self.assertEqual(marker.read_text(), "vpp\n")
+
+    def test_missing_wrong_or_linked_vs_marker_does_not_use_checkout(self):
+        source = self.marker(self.checkout, self.single, "vs\n")
+        self.assertEqual(self.generate(success=False), [])
+        marker = self.marker(self.staged, self.single, "vpp\n")
+        self.assertEqual(self.generate(success=False), [])
+        marker.unlink()
+        marker.symlink_to(source)
+        self.assertEqual(self.generate(success=False), [])
+
+    def test_other_machines_keep_their_existing_selection(self):
+        self.marker(self.checkout, "virtual-vs", "vs\n")
+        self.marker(self.checkout, "virtual-vpp", "vpp\n")
+        self.assertEqual(self.generate("vpp"), ["virtual-vpp"])
+        self.assertEqual(sorted(self.generate("generic")), ["virtual-vpp", "virtual-vs"])
+        self.assertEqual(self.generate("alpinevs"), [self.single])
+
+
 class DeviceDataInstallTest(unittest.TestCase):
     def setUp(self):
         work = self.enterContext(TemporaryDirectory())
