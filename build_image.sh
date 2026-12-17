@@ -149,6 +149,29 @@ generate_device_list()
 {
     local platforms_asic=$1
 
+    # The Debian recipe writes a VS marker into ./device as a side effect.
+    # The Bazel TAR does not, and a cached DEB may not run the recipe at all.
+    # Read the device data staged for this image, not a previous checkout.
+    if [ "$TARGET_MACHINE" = vs ]; then
+        local LC_ALL=C platforms marker
+        local markers=("${FILESYSTEM_ROOT:?}"/usr/share/sonic/device/*/platform_asic)
+        for marker in "${markers[@]}"; do
+            if [[ ! -f $marker || -L $marker || -L ${marker%/*} ]]; then
+                echo "Invalid staged platform marker: $marker" >&2
+                return 1
+            fi
+        done
+        platforms=$(awk '$0 == "vs" && !seen[FILENAME]++ {
+            n = split(FILENAME, path, "/"); print path[n - 1]
+        }' "${markers[@]}") || return 1
+        if ! grep -Fxq x86_64-kvm_x86_64-r0 <<< "$platforms"; then
+            echo "Missing single-ASIC KVM marker in the staged VS image" >&2
+            return 1
+        fi
+        printf '%s\n' "$platforms" > "$platforms_asic"
+        return
+    fi
+
     # Create an empty function, and later append to it
     echo -n > $platforms_asic
 
